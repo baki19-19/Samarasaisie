@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>صب النقاط في ملف الإكسيل الرسمي</title>
-  <!-- مكتبة قراءة وتعديل ملفات Excel -->
+  <title>SMARA saisie — صب النقاط والملاحظات</title>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <style>
     :root {
       --bg: #f3f4f6;
@@ -24,11 +24,11 @@
       font-family: system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
       background: var(--bg);
       color: var(--text);
-      padding: 14px;
+      padding: 12px;
     }
 
     .container {
-      max-width: 1150px;
+      max-width: 1200px;
       margin: 0 auto;
     }
 
@@ -36,29 +36,29 @@
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 16px;
-      margin-bottom: 14px;
+      padding: 14px;
+      margin-bottom: 12px;
     }
 
     h1 {
-      margin: 0 0 12px 0;
-      font-size: 1.2rem;
+      margin: 0 0 10px 0;
+      font-size: 1.15rem;
       color: var(--primary);
     }
 
     .toolbar {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
+      gap: 8px;
       align-items: center;
     }
 
-    input[type="file"], select, button, input[type="text"], input[type="number"] {
+    input[type="file"], select, button, input[type="text"], input[type="number"], textarea {
       font-family: inherit;
-      font-size: 0.95rem;
+      font-size: 0.92rem;
       border-radius: 8px;
       border: 1px solid var(--border);
-      padding: 8px 12px;
+      padding: 8px 10px;
       max-width: 100%;
     }
 
@@ -70,6 +70,11 @@
       cursor: pointer;
     }
 
+    button.secondary {
+      background: #e5e7eb;
+      color: var(--text);
+    }
+
     button:disabled {
       background: #9ca3af;
       cursor: not-allowed;
@@ -77,7 +82,7 @@
 
     .info-bar {
       margin-top: 10px;
-      font-size: 0.88rem;
+      font-size: 0.86rem;
       color: var(--muted);
       background: var(--primary-light);
       padding: 8px 12px;
@@ -95,11 +100,11 @@
     table {
       width: 100%;
       border-collapse: collapse;
-      min-width: 780px;
+      min-width: 860px;
     }
 
     th, td {
-      padding: 9px 8px;
+      padding: 9px 7px;
       border-bottom: 1px solid var(--border);
       text-align: center;
     }
@@ -110,6 +115,7 @@
       position: sticky;
       top: 0;
       z-index: 1;
+      white-space: nowrap;
     }
 
     td.name-col {
@@ -120,14 +126,14 @@
     }
 
     input.grade-box {
-      width: 74px;
+      width: 72px;
       text-align: center;
       padding: 6px;
     }
 
     input.remark-box {
       width: 100%;
-      min-width: 200px;
+      min-width: 190px;
       padding: 6px 8px;
     }
 
@@ -141,8 +147,30 @@
 
     .empty-state {
       text-align: center;
-      padding: 40px 16px;
+      padding: 36px 16px;
       color: var(--muted);
+    }
+
+    .ocr-panel {
+      display: none;
+      margin-top: 12px;
+      border-top: 1px dashed var(--border);
+      padding-top: 12px;
+    }
+
+    .ocr-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 110px;
+      direction: ltr;
+      text-align: left;
+      font-family: monospace;
     }
 
     #errorBox {
@@ -173,14 +201,44 @@
           accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,*/*"
         />
         <label>
-          القسم (الورقة):
+          القسم:
           <select id="sheetSelect" disabled></select>
         </label>
+        <button id="ocrBtn" disabled onclick="openOcrPicker()">
+          حجز آلي من صورة
+        </button>
+        <input
+          type="file"
+          id="imageInput"
+          accept="image/*,*/*"
+          capture="environment"
+          style="display:none;"
+        />
         <button id="exportBtn" disabled onclick="downloadUpdatedExcel()">
           تحميل ملف Excel المحدّث
         </button>
       </div>
+
       <div id="statusBar" class="info-bar"></div>
+
+      <div id="ocrPanel" class="ocr-panel">
+        <div class="toolbar">
+          <strong id="ocrStatus">جاري تحليل الصورة...</strong>
+          <label>
+            صب النقاط المستخرجة في خانة:
+            <select id="targetFieldSelect">
+              <option value="eval">التقويم</option>
+              <option value="test">الفرض</option>
+              <option value="exam" selected>الامتحان / الاختبار</option>
+            </select>
+          </label>
+          <button onclick="applyExtractedGrades()">تطبيق النقاط على الجدول</button>
+          <button class="secondary" onclick="closeOcrPanel()">إغلاق</button>
+        </div>
+        <div class="ocr-grid">
+          <textarea id="ocrRawText" placeholder="ستظهر هنا النقاط المستخرجة من الصورة (نقطة واحدة في كل سطر) ويمكنك تعديلها قبل التطبيق..."></textarea>
+        </div>
+      </div>
     </div>
 
     <div class="table-wrap" id="tableContainer">
@@ -194,18 +252,12 @@
 
   <script>
     const errorBox = document.getElementById("errorBox");
-
     function showError(msg) {
       errorBox.style.display = "block";
       errorBox.textContent = msg;
     }
-
     window.addEventListener("error", function (e) {
       showError("JS Error: " + (e.message || "Unknown") + " (Line " + (e.lineno || "?") + ")");
-    });
-
-    window.addEventListener("unhandledrejection", function (e) {
-      showError("Promise Error: " + (e.reason && e.reason.message ? e.reason.message : String(e.reason)));
     });
 
     let workbook = null;
@@ -213,30 +265,41 @@
     let currentSheetName = "";
     let sheetData = [];
     let colMap = null;
+    let studentRowsMeta = [];
 
     const excelInput = document.getElementById("excelInput");
+    const imageInput = document.getElementById("imageInput");
     const sheetSelect = document.getElementById("sheetSelect");
+    const ocrBtn = document.getElementById("ocrBtn");
     const exportBtn = document.getElementById("exportBtn");
     const statusBar = document.getElementById("statusBar");
     const tableContainer = document.getElementById("tableContainer");
-
-    if (typeof XLSX === "undefined") {
-      statusBar.style.display = "block";
-      statusBar.textContent = "تنبيه: تعذر تحميل مكتبة Excel من الإنترنت. تأكد من الاتصال بالشبكة أو أعد تحميل الصفحة.";
-    }
+    const ocrPanel = document.getElementById("ocrPanel");
+    const ocrStatus = document.getElementById("ocrStatus");
+    const ocrRawText = document.getElementById("ocrRawText");
+    const targetFieldSelect = document.getElementById("targetFieldSelect");
 
     excelInput.addEventListener("change", handleFileUpload);
+    imageInput.addEventListener("change", handleImageUpload);
     sheetSelect.addEventListener("change", () => {
       saveCurrentSheetToWorkbook();
       loadSheet(sheetSelect.value);
     });
 
+    function parseGradeNumber(val) {
+      if (val === "" || val === null || val === undefined) return null;
+      const cleaned = String(val).trim().replace(",", ".");
+      if (cleaned === "") return null;
+      const num = Number(cleaned);
+      if (Number.isNaN(num)) return null;
+      return Math.min(20, Math.max(0, num));
+    }
+
     function handleFileUpload(e) {
       if (typeof XLSX === "undefined") {
-        showError("XLSX library is not loaded.");
+        showError("مكتبة Excel لم تُحمّل. تأكد من الاتصال بالإنترنت.");
         return;
       }
-
       const file = e.target.files && e.target.files[0];
       if (!file) return;
 
@@ -248,11 +311,6 @@
           const data = new Uint8Array(evt.target.result);
           workbook = XLSX.read(data, { type: "array" });
 
-          if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
-            showError("الملف لا يحتوي على أي أوراق عمل.");
-            return;
-          }
-
           sheetSelect.innerHTML = "";
           workbook.SheetNames.forEach(name => {
             const opt = document.createElement("option");
@@ -263,21 +321,20 @@
 
           sheetSelect.disabled = false;
           exportBtn.disabled = false;
+          ocrBtn.disabled = false;
           loadSheet(workbook.SheetNames[0]);
         } catch (err) {
           showError("خطأ أثناء قراءة ملف Excel: " + err.message);
         }
       };
-
-      reader.onerror = function () {
-        showError("تعذر قراءة الملف المختار من الجهاز.");
-      };
-
       reader.readAsArrayBuffer(file);
     }
 
     function detectColumns(rows) {
-      for (let r = 0; r < Math.min(rows.length, 25); r++) {
+      let bestMatch = null;
+      let bestScore = -1;
+
+      for (let r = 0; r < Math.min(rows.length, 30); r++) {
         const row = rows[r] || [];
         let found = {
           headerRow: r,
@@ -287,33 +344,52 @@
           evalCol: -1,
           testCol: -1,
           examCol: -1,
-          avgCol: -1,
           remarkCol: -1
         };
 
         row.forEach((cell, c) => {
-          const text = String(cell || "").trim();
+          const text = String(cell || "").trim().toLowerCase();
           if (!text) return;
 
           if (/اللقب/.test(text) && !/الاسم/.test(text)) found.lastNameCol = c;
           else if (/الاسم/.test(text) && !/اللقب/.test(text)) found.firstNameCol = c;
-          else if (/الاسم|اللقب|التلميذ/.test(text)) found.nameCol = c;
+          else if (/الاسم|اللقب|التلميذ|nom|prénom|prenom/.test(text)) found.nameCol = c;
 
-          if (/تقويم|مراقبة|مستمر/.test(text)) found.evalCol = c;
-          else if (/فرض/.test(text)) found.testCol = c;
-          else if (/اختبار|امتحان/.test(text)) found.examCol = c;
-          else if (/معدل/.test(text)) found.avgCol = c;
-          else if (/ملاحظ|تقدير/.test(text)) found.remarkCol = c;
+          if (/تقويم|مراقبة|مستمر|eval/.test(text)) found.evalCol = c;
+          else if (/فرض|devoir/.test(text)) found.testCol = c;
+          else if (/اختبار|امتحان|examen|comp/.test(text)) found.examCol = c;
+          else if (/ملاحظ|تقدير|remarq/.test(text)) found.remarkCol = c;
         });
 
-        const hasName = found.nameCol !== -1 || found.lastNameCol !== -1;
-        const hasGrades = found.evalCol !== -1 || found.testCol !== -1 || found.examCol !== -1;
+        const hasName = found.nameCol !== -1 || found.lastNameCol !== -1 || found.firstNameCol !== -1;
+        const gradeCount = [found.evalCol, found.testCol, found.examCol].filter(x => x !== -1).length;
+        const score = (hasName ? 10 : 0) + gradeCount * 3 + (found.remarkCol !== -1 ? 2 : 0);
 
-        if (hasName && hasGrades) {
-          return found;
+        if (hasName && gradeCount > 0 && score > bestScore) {
+          bestScore = score;
+          bestMatch = found;
         }
       }
-      return null;
+
+      if (bestMatch) {
+        // إذا لم يوجد عمود امتحان صريح، نخصص عموداً بعد آخر عمود مستخدم لتمكين إدخال الامتحان وعرضه
+        if (bestMatch.examCol === -1) {
+          const maxCol = Math.max(
+            bestMatch.nameCol,
+            bestMatch.lastNameCol,
+            bestMatch.firstNameCol,
+            bestMatch.evalCol,
+            bestMatch.testCol,
+            bestMatch.remarkCol
+          );
+          bestMatch.examCol = maxCol + 1;
+          bestMatch.virtualExamCol = true;
+        } else {
+          bestMatch.virtualExamCol = false;
+        }
+      }
+
+      return bestMatch;
     }
 
     function loadSheet(sheetName) {
@@ -324,13 +400,13 @@
 
       if (!colMap) {
         statusBar.style.display = "block";
-        statusBar.textContent = `تعذر التعرف تلقائياً على أعمدة النقاط في الورقة "${sheetName}". تأكد من وجود عناوين واضحة (الاسم، التقويم، الفرض، الاختبار، الملاحظة).`;
+        statusBar.textContent = `تعذر التعرف على جدول التنقيط في الورقة "${sheetName}".`;
         tableContainer.innerHTML = `<div class="empty-state">هذه الورقة لا تحتوي على جدول تنقيط قياسي.</div>`;
         return;
       }
 
       statusBar.style.display = "block";
-      statusBar.textContent = `القسم الحالي: ${sheetName} — تم التعرف على الأعمدة بنجاح. أي تعديل يُحفظ مباشرة داخل هيكل الملف.`;
+      statusBar.textContent = `القسم الحالي: ${sheetName} — أعمدة التقويم، الفرض، الامتحان، والملاحظات جاهزة.`;
       renderTable();
     }
 
@@ -352,33 +428,34 @@
     }
 
     function computeRowAverage(row) {
-      const nEval = colMap.evalCol !== -1 && row[colMap.evalCol] !== "" ? Number(row[colMap.evalCol]) : null;
-      const nTest = colMap.testCol !== -1 && row[colMap.testCol] !== "" ? Number(row[colMap.testCol]) : null;
-      const nExam = colMap.examCol !== -1 && row[colMap.examCol] !== "" ? Number(row[colMap.examCol]) : null;
+      const nEval = colMap.evalCol !== -1 ? parseGradeNumber(row[colMap.evalCol]) : null;
+      const nTest = colMap.testCol !== -1 ? parseGradeNumber(row[colMap.testCol]) : null;
+      const nExam = colMap.examCol !== -1 ? parseGradeNumber(row[colMap.examCol]) : null;
 
       let total = 0;
       let weight = 0;
 
-      if (nEval !== null && !Number.isNaN(nEval)) { total += nEval; weight += 1; }
-      if (nTest !== null && !Number.isNaN(nTest)) { total += nTest; weight += 1; }
-      if (nExam !== null && !Number.isNaN(nExam)) { total += nExam * 2; weight += 2; }
+      if (nEval !== null) { total += nEval; weight += 1; }
+      if (nTest !== null) { total += nTest; weight += 1; }
+      if (nExam !== null) { total += nExam * 2; weight += 2; }
 
       if (weight === 0) return null;
       return Number((total / weight).toFixed(2));
     }
 
     function renderTable() {
+      studentRowsMeta = [];
       let html = `
         <table>
           <thead>
             <tr>
               <th>#</th>
               <th style="text-align:right; padding-right:12px;">الاسم واللقب</th>
-              ${colMap.evalCol !== -1 ? "<th>التقويم</th>" : ""}
-              ${colMap.testCol !== -1 ? "<th>الفرض</th>" : ""}
-              ${colMap.examCol !== -1 ? "<th>الاختبار</th>" : ""}
+              <th>التقويم</th>
+              <th>الفرض</th>
+              <th>الامتحان</th>
               <th>المعدل التقديري</th>
-              ${colMap.remarkCol !== -1 ? "<th>الملاحظة (تُكتب في الملف)</th>" : ""}
+              <th>الملاحظة</th>
             </tr>
           </thead>
           <tbody>
@@ -387,99 +464,4 @@
       let studentIndex = 0;
       for (let r = colMap.headerRow + 1; r < sheetData.length; r++) {
         const row = sheetData[r];
-        const fullName = getStudentFullName(row);
-        if (!fullName || /المجموع|المعدل العام|إمضاء/.test(fullName)) continue;
-
-        studentIndex++;
-        const avg = computeRowAverage(row);
-
-        html += `<tr>
-          <td>${studentIndex}</td>
-          <td class="name-col">${escapeHtml(fullName)}</td>
-          ${colMap.evalCol !== -1 ? `<td><input type="number" class="grade-box" min="0" max="20" step="0.25" value="${escapeAttr(row[colMap.evalCol])}" onchange="onGradeChange(${r}, ${colMap.evalCol}, this.value)" /></td>` : ""}
-          ${colMap.testCol !== -1 ? `<td><input type="number" class="grade-box" min="0" max="20" step="0.25" value="${escapeAttr(row[colMap.testCol])}" onchange="onGradeChange(${r}, ${colMap.testCol}, this.value)" /></td>` : ""}
-          ${colMap.examCol !== -1 ? `<td><input type="number" class="grade-box" min="0" max="20" step="0.25" value="${escapeAttr(row[colMap.examCol])}" onchange="onGradeChange(${r}, ${colMap.examCol}, this.value)" /></td>` : ""}
-          <td><span class="badge" id="avg-${r}">${avg !== null ? avg.toFixed(2) : "-"}</span></td>
-          ${colMap.remarkCol !== -1 ? `<td><input type="text" class="remark-box" id="rem-${r}" value="${escapeAttr(row[colMap.remarkCol])}" oninput="onRemarkChange(${r}, this.value)" /></td>` : ""}
-        </tr>`;
-      }
-
-      html += `</tbody></table>`;
-      tableContainer.innerHTML = html;
-    }
-
-    function onGradeChange(rowIndex, colIndex, rawVal) {
-      const row = sheetData[rowIndex];
-      if (rawVal === "") {
-        row[colIndex] = "";
-      } else {
-        let num = Number(rawVal);
-        if (num < 0) num = 0;
-        if (num > 20) num = 20;
-        row[colIndex] = num;
-      }
-
-      const avg = computeRowAverage(row);
-      const avgBadge = document.getElementById(`avg-${rowIndex}`);
-      if (avgBadge) avgBadge.textContent = avg !== null ? avg.toFixed(2) : "-";
-
-      if (colMap.remarkCol !== -1) {
-        const autoRemark = generateAutoRemark(avg);
-        row[colMap.remarkCol] = autoRemark;
-        const remInput = document.getElementById(`rem-${rowIndex}`);
-        if (remInput) remInput.value = autoRemark;
-      }
-    }
-
-    function onRemarkChange(rowIndex, text) {
-      if (colMap.remarkCol !== -1) {
-        sheetData[rowIndex][colMap.remarkCol] = text;
-      }
-    }
-
-    function saveCurrentSheetToWorkbook() {
-      if (!workbook || !currentSheetName || !colMap) return;
-      const ws = workbook.Sheets[currentSheetName];
-
-      for (let r = colMap.headerRow + 1; r < sheetData.length; r++) {
-        const row = sheetData[r];
-        const colsToSync = [colMap.evalCol, colMap.testCol, colMap.examCol, colMap.remarkCol];
-
-        colsToSync.forEach(c => {
-          if (c === -1) return;
-          const cellRef = XLSX.utils.encode_cell({ r, c });
-          const val = row[c];
-
-          if (val === "" || val === null || val === undefined) {
-            delete ws[cellRef];
-          } else if (typeof val === "number") {
-            ws[cellRef] = { t: "n", v: val };
-          } else {
-            ws[cellRef] = { t: "s", v: String(val) };
-          }
-        });
-      }
-    }
-
-    function downloadUpdatedExcel() {
-      try {
-        saveCurrentSheetToWorkbook();
-        XLSX.writeFile(workbook, originalFileName);
-      } catch (err) {
-        showError("خطأ أثناء تصدير ملف Excel: " + err.message);
-      }
-    }
-
-    function escapeHtml(str) {
-      return String(str ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
-    }
-
-    function escapeAttr(str) {
-      return escapeHtml(str).replace(/"/g, "&quot;");
-    }
-  </script>
-</body>
-</html>
+        const fullName = get
