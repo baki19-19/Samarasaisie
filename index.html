@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>صب النقاط في ملف الإكسيل الرسمي</title>
+  <!-- مكتبة قراءة وتعديل ملفات Excel -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #f3f4f6;
+      --card: #ffffff;
+      --primary: #0f766e;
+      --primary-light: #f0fdfa;
+      --text: #111827;
+      --muted: #4b5563;
+      --border: #d1d5db;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 14px;
+    }
+
+    .container {
+      max-width: 1150px;
+      margin: 0 auto;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+
+    h1 {
+      margin: 0 0 12px 0;
+      font-size: 1.2rem;
+      color: var(--primary);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    input[type="file"], select, button, input[type="text"], input[type="number"] {
+      font-family: inherit;
+      font-size: 0.95rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      max-width: 100%;
+    }
+
+    button {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      background: #9ca3af;
+      cursor: not-allowed;
+    }
+
+    .info-bar {
+      margin-top: 10px;
+      font-size: 0.88rem;
+      color: var(--muted);
+      background: var(--primary-light);
+      padding: 8px 12px;
+      border-radius: 8px;
+      display: none;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 780px;
+    }
+
+    th, td {
+      padding: 9px 8px;
+      border-bottom: 1px solid var(--border);
+      text-align: center;
+    }
+
+    th {
+      background: var(--primary-light);
+      color: var(--primary);
+      position: sticky;
+      top: 0;
+      z-index: 1;
+    }
+
+    td.name-col {
+      text-align: right;
+      font-weight: 600;
+      padding-right: 12px;
+      white-space: nowrap;
+    }
+
+    input.grade-box {
+      width: 74px;
+      text-align: center;
+      padding: 6px;
+    }
+
+    input.remark-box {
+      width: 100%;
+      min-width: 200px;
+      padding: 6px 8px;
+    }
+
+    .badge {
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: #f3f4f6;
+      display: inline-block;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 40px 16px;
+      color: var(--muted);
+    }
+
+    #errorBox {
+      display: none;
+      position: fixed;
+      bottom: 10px;
+      left: 10px;
+      right: 10px;
+      background: #991b1b;
+      color: #fff;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      z-index: 9999;
+      direction: ltr;
+      text-align: left;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>صب النقاط والملاحظات في ملف الإكسيل الرسمي</h1>
+      <div class="toolbar">
+        <input
+          type="file"
+          id="excelInput"
+          accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,*/*"
+        />
+        <label>
+          القسم (الورقة):
+          <select id="sheetSelect" disabled></select>
+        </label>
+        <button id="exportBtn" disabled onclick="downloadUpdatedExcel()">
+          تحميل ملف Excel المحدّث
+        </button>
+      </div>
+      <div id="statusBar" class="info-bar"></div>
+    </div>
+
+    <div class="table-wrap" id="tableContainer">
+      <div class="empty-state">
+        اختر ملف الإكسيل المرسل من الإدارة لعرض الأقسام المسندة وبدء صب النقاط.
+      </div>
+    </div>
+  </div>
+
+  <div id="errorBox"></div>
+
+  <script>
+    const errorBox = document.getElementById("errorBox");
+
+    function showError(msg) {
+      errorBox.style.display = "block";
+      errorBox.textContent = msg;
+    }
+
+    window.addEventListener("error", function (e) {
+      showError("JS Error: " + (e.message || "Unknown") + " (Line " + (e.lineno || "?") + ")");
+    });
+
+    window.addEventListener("unhandledrejection", function (e) {
+      showError("Promise Error: " + (e.reason && e.reason.message ? e.reason.message : String(e.reason)));
+    });
+
+    let workbook = null;
+    let originalFileName = "نقاط_محدثة.xlsx";
+    let currentSheetName = "";
+    let sheetData = [];
+    let colMap = null;
+
+    const excelInput = document.getElementById("excelInput");
+    const sheetSelect = document.getElementById("sheetSelect");
+    const exportBtn = document.getElementById("exportBtn");
+    const statusBar = document.getElementById("statusBar");
+    const tableContainer = document.getElementById("tableContainer");
+
+    if (typeof XLSX === "undefined") {
+      statusBar.style.display = "block";
+      statusBar.textContent = "تنبيه: تعذر تحميل مكتبة Excel من الإنترنت. تأكد من الاتصال بالشبكة أو أعد تحميل الصفحة.";
+    }
+
+    excelInput.addEventListener("change", handleFileUpload);
+    sheetSelect.addEventListener("change", () => {
+      saveCurrentSheetToWorkbook();
+      loadSheet(sheetSelect.value);
+    });
+
+    function handleFileUpload(e) {
+      if (typeof XLSX === "undefined") {
+        showError("XLSX library is not loaded.");
+        return;
+      }
+
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      originalFileName = file.name.replace(/\.xlsx?$/i, "") + "_مصبوب.xlsx";
+      const reader = new FileReader();
+
+      reader.onload = function (evt) {
+        try {
+          const data = new Uint8Array(evt.target.result);
+          workbook = XLSX.read(data, { type: "array" });
+
+          if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+            showError("الملف لا يحتوي على أي أوراق عمل.");
+            return;
+          }
+
+          sheetSelect.innerHTML = "";
+          workbook.SheetNames.forEach(name => {
+            const opt = document.createElement("option");
+            opt.value = name;
+            opt.textContent = name;
+            sheetSelect.appendChild(opt);
+          });
+
+          sheetSelect.disabled = false;
+          exportBtn.disabled = false;
+          loadSheet(workbook.SheetNames[0]);
+        } catch (err) {
+          showError("خطأ أثناء قراءة ملف Excel: " + err.message);
+        }
+      };
+
+      reader.onerror = function () {
+        showError("تعذر قراءة الملف المختار من الجهاز.");
+      };
+
+      reader.readAsArrayBuffer(file);
+    }
+
+    function detectColumns(rows) {
+      for (let r = 0; r < Math.min(rows.length, 25); r++) {
+        const row = rows[r] || [];
+        let found = {
+          headerRow: r,
+          nameCol: -1,
+          lastNameCol: -1,
+          firstNameCol: -1,
+          evalCol: -1,
+          testCol: -1,
+          examCol: -1,
+          avgCol: -1,
+          remarkCol: -1
+        };
+
+        row.forEach((cell, c) => {
+          const text = String(cell || "").trim();
+          if (!text) return;
+
+          if (/اللقب/.test(text) && !/الاسم/.test(text)) found.lastNameCol = c;
+          else if (/الاسم/.test(text) && !/اللقب/.test(text)) found.firstNameCol = c;
+          else if (/الاسم|اللقب|التلميذ/.test(text)) found.nameCol = c;
+
+          if (/تقويم|مراقبة|مستمر/.test(text)) found.evalCol = c;
+          else if (/فرض/.test(text)) found.testCol = c;
+          else if (/اختبار|امتحان/.test(text)) found.examCol = c;
+          else if (/معدل/.test(text)) found.avgCol = c;
+          else if (/ملاحظ|تقدير/.test(text)) found.remarkCol = c;
+        });
+
+        const hasName = found.nameCol !== -1 || found.lastNameCol !== -1;
+        const hasGrades = found.evalCol !== -1 || found.testCol !== -1 || found.examCol !== -1;
+
+        if (hasName && hasGrades) {
+          return found;
+        }
+      }
+      return null;
+    }
+
+    function loadSheet(sheetName) {
+      currentSheetName = sheetName;
+      const ws = workbook.Sheets[sheetName];
+      sheetData = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+      colMap = detectColumns(sheetData);
+
+      if (!colMap) {
+        statusBar.style.display = "block";
+        statusBar.textContent = `تعذر التعرف تلقائياً على أعمدة النقاط في الورقة "${sheetName}". تأكد من وجود عناوين واضحة (الاسم، التقويم، الفرض، الاختبار، الملاحظة).`;
+        tableContainer.innerHTML = `<div class="empty-state">هذه الورقة لا تحتوي على جدول تنقيط قياسي.</div>`;
+        return;
+      }
+
+      statusBar.style.display = "block";
+      statusBar.textContent = `القسم الحالي: ${sheetName} — تم التعرف على الأعمدة بنجاح. أي تعديل يُحفظ مباشرة داخل هيكل الملف.`;
+      renderTable();
+    }
+
+    function getStudentFullName(row) {
+      if (colMap.nameCol !== -1) {
+        return String(row[colMap.nameCol] || "").trim();
+      }
+      const last = colMap.lastNameCol !== -1 ? String(row[colMap.lastNameCol] || "").trim() : "";
+      const first = colMap.firstNameCol !== -1 ? String(row[colMap.firstNameCol] || "").trim() : "";
+      return `${last} ${first}`.trim();
+    }
+
+    function generateAutoRemark(avg) {
+      if (avg === null || Number.isNaN(avg)) return "";
+      if (avg >= 16) return "عمل ممتاز، واصل على هذا المنوال.";
+      if (avg >= 14) return "نتائج جيدة جداً ومشجعة.";
+      if (avg >= 10) return "مستوى مقبول، يمكن تحسينه بالمثابرة.";
+      return "بحاجة إلى متابعة مستمرة ودعم إضافي.";
+    }
+
+    function computeRowAverage(row) {
+      const nEval = colMap.evalCol !== -1 && row[colMap.evalCol] !== "" ? Number(row[colMap.evalCol]) : null;
+      const nTest = colMap.testCol !== -1 && row[colMap.testCol] !== "" ? Number(row[colMap.testCol]) : null;
+      const nExam = colMap.examCol !== -1 && row[colMap.examCol] !== "" ? Number(row[colMap.examCol]) : null;
+
+      let total = 0;
+      let weight = 0;
+
+      if (nEval !== null && !Number.isNaN(nEval)) { total += nEval; weight += 1; }
+      if (nTest !== null && !Number.isNaN(nTest)) { total += nTest; weight += 1; }
+      if (nExam !== null && !Number.isNaN(nExam)) { total += nExam * 2; weight += 2; }
+
+      if (weight === 0) return null;
+      return Number((total / weight).toFixed(2));
+    }
+
+    function renderTable() {
+      let html = `
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th style="text-align:right; padding-right:12px;">الاسم واللقب</th>
+              ${colMap.evalCol !== -1 ? "<th>التقويم</th>" : ""}
+              ${colMap.testCol !== -1 ? "<th>الفرض</th>" : ""}
+              ${colMap.examCol !== -1 ? "<th>الاختبار</th>" : ""}
+              <th>المعدل التقديري</th>
+              ${colMap.remarkCol !== -1 ? "<th>الملاحظة (تُكتب في الملف)</th>" : ""}
+            </tr>
+          </thead>
+          <tbody>
+      `;
+
+      let studentIndex = 0;
+      for (let r = colMap.headerRow + 1; r < sheetData.length; r++) {
+        const row = sheetData[r];
+        const fullName = getStudentFullName(row);
+        if (!fullName || /المجموع|المعدل العام|إمضاء/.test(fullName)) continue;
+
+        studentIndex++;
+        const avg = computeRowAverage(row);
+
+        html += `<tr>
+          <td>${studentIndex}</td>
+          <td class="name-col">${escapeHtml(fullName)}</td>
+          ${colMap.evalCol !== -1 ? `<td><input type="number" class="grade-box" min="0" max="20" step="0.25" value="${escapeAttr(row[colMap.evalCol])}" onchange="onGradeChange(${r}, ${colMap.evalCol}, this.value)" /></td>` : ""}
+          ${colMap.testCol !== -1 ? `<td><input type="number" class="grade-box" min="0" max="20" step="0.25" value="${escapeAttr(row[colMap.testCol])}" onchange="onGradeChange(${r}, ${colMap.testCol}, this.value)" /></td>` : ""}
+          ${colMap.examCol !== -1 ? `<td><input type="number" class="grade-box" min="0" max="20" step="0.25" value="${escapeAttr(row[colMap.examCol])}" onchange="onGradeChange(${r}, ${colMap.examCol}, this.value)" /></td>` : ""}
+          <td><span class="badge" id="avg-${r}">${avg !== null ? avg.toFixed(2) : "-"}</span></td>
+          ${colMap.remarkCol !== -1 ? `<td><input type="text" class="remark-box" id="rem-${r}" value="${escapeAttr(row[colMap.remarkCol])}" oninput="onRemarkChange(${r}, this.value)" /></td>` : ""}
+        </tr>`;
+      }
+
+      html += `</tbody></table>`;
+      tableContainer.innerHTML = html;
+    }
+
+    function onGradeChange(rowIndex, colIndex, rawVal) {
+      const row = sheetData[rowIndex];
+      if (rawVal === "") {
+        row[colIndex] = "";
+      } else {
+        let num = Number(rawVal);
+        if (num < 0) num = 0;
+        if (num > 20) num = 20;
+        row[colIndex] = num;
+      }
+
+      const avg = computeRowAverage(row);
+      const avgBadge = document.getElementById(`avg-${rowIndex}`);
+      if (avgBadge) avgBadge.textContent = avg !== null ? avg.toFixed(2) : "-";
+
+      if (colMap.remarkCol !== -1) {
+        const autoRemark = generateAutoRemark(avg);
+        row[colMap.remarkCol] = autoRemark;
+        const remInput = document.getElementById(`rem-${rowIndex}`);
+        if (remInput) remInput.value = autoRemark;
+      }
+    }
+
+    function onRemarkChange(rowIndex, text) {
+      if (colMap.remarkCol !== -1) {
+        sheetData[rowIndex][colMap.remarkCol] = text;
+      }
+    }
+
+    function saveCurrentSheetToWorkbook() {
+      if (!workbook || !currentSheetName || !colMap) return;
+      const ws = workbook.Sheets[currentSheetName];
+
+      for (let r = colMap.headerRow + 1; r < sheetData.length; r++) {
+        const row = sheetData[r];
+        const colsToSync = [colMap.evalCol, colMap.testCol, colMap.examCol, colMap.remarkCol];
+
+        colsToSync.forEach(c => {
+          if (c === -1) return;
+          const cellRef = XLSX.utils.encode_cell({ r, c });
+          const val = row[c];
+
+          if (val === "" || val === null || val === undefined) {
+            delete ws[cellRef];
+          } else if (typeof val === "number") {
+            ws[cellRef] = { t: "n", v: val };
+          } else {
+            ws[cellRef] = { t: "s", v: String(val) };
+          }
+        });
+      }
+    }
+
+    function downloadUpdatedExcel() {
+      try {
+        saveCurrentSheetToWorkbook();
+        XLSX.writeFile(workbook, originalFileName);
+      } catch (err) {
+        showError("خطأ أثناء تصدير ملف Excel: " + err.message);
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    function escapeAttr(str) {
+      return escapeHtml(str).replace(/"/g, "&quot;");
+    }
+  </script>
+</body>
+</html>
