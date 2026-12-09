@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SMARA saisie — صب النقاط والملاحظات</title>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <style>
     :root {
       --bg: #f3f4f6;
@@ -204,7 +203,7 @@
           القسم:
           <select id="sheetSelect" disabled></select>
         </label>
-        <button id="ocrBtn" disabled onclick="openOcrPicker()">
+        <button id="ocrBtn" disabled onclick="openOcrPanel()">
           حجز آلي من صورة
         </button>
         <input
@@ -223,9 +222,10 @@
 
       <div id="ocrPanel" class="ocr-panel">
         <div class="toolbar">
-          <strong id="ocrStatus">جاري تحليل الصورة...</strong>
+          <strong id="ocrStatus">اختر صورة أو ألصق النقاط (نقطة في كل سطر):</strong>
+          <button class="secondary" onclick="triggerImagePick()">اختيار / تصوير ورقة النقاط</button>
           <label>
-            صب النقاط المستخرجة في خانة:
+            صب النقاط في خانة:
             <select id="targetFieldSelect">
               <option value="eval">التقويم</option>
               <option value="test">الفرض</option>
@@ -236,7 +236,7 @@
           <button class="secondary" onclick="closeOcrPanel()">إغلاق</button>
         </div>
         <div class="ocr-grid">
-          <textarea id="ocrRawText" placeholder="ستظهر هنا النقاط المستخرجة من الصورة (نقطة واحدة في كل سطر) ويمكنك تعديلها قبل التطبيق..."></textarea>
+          <textarea id="ocrRawText" placeholder="اكتب أو ألصق النقاط هنا (نقطة واحدة في كل سطر)، أو اضغط اختيار/تصوير ورقة النقاط..."></textarea>
         </div>
       </div>
     </div>
@@ -257,8 +257,18 @@
       errorBox.textContent = msg;
     }
     window.addEventListener("error", function (e) {
-      showError("JS Error: " + (e.message || "Unknown") + " (Line " + (e.lineno || "?") + ")");
+      if (e && e.message) {
+        showError("JS Error: " + e.message + " (Line " + (e.lineno || "?") + ")");
+      }
     });
+
+    // تحميل Tesseract بشكل آمن دون تعطيل بقية الصفحة إذا فشل
+    (function loadTesseractAsync() {
+      const s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+      s.async = true;
+      document.head.appendChild(s);
+    })();
 
     let workbook = null;
     let originalFileName = "نقاط_محدثة.xlsx";
@@ -297,19 +307,26 @@
 
     function handleFileUpload(e) {
       if (typeof XLSX === "undefined") {
-        showError("مكتبة Excel لم تُحمّل. تأكد من الاتصال بالإنترنت.");
+        showError("مكتبة Excel لم تُحمّل. تأكد من الاتصال بالإنترنت وأعد تحميل الصفحة.");
         return;
       }
       const file = e.target.files && e.target.files[0];
       if (!file) return;
 
       originalFileName = file.name.replace(/\.xlsx?$/i, "") + "_مصبوب.xlsx";
-      const reader = new FileReader();
+      statusBar.style.display = "block";
+      statusBar.textContent = "جاري قراءة الملف: " + file.name + "...";
 
+      const reader = new FileReader();
       reader.onload = function (evt) {
         try {
           const data = new Uint8Array(evt.target.result);
           workbook = XLSX.read(data, { type: "array" });
+
+          if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+            showError("الملف لا يحتوي على أوراق عمل.");
+            return;
+          }
 
           sheetSelect.innerHTML = "";
           workbook.SheetNames.forEach(name => {
@@ -327,6 +344,11 @@
           showError("خطأ أثناء قراءة ملف Excel: " + err.message);
         }
       };
+
+      reader.onerror = function () {
+        showError("تعذر قراءة الملف المختار من الجهاز.");
+      };
+
       reader.readAsArrayBuffer(file);
     }
 
@@ -371,22 +393,16 @@
         }
       }
 
-      if (bestMatch) {
-        // إذا لم يوجد عمود امتحان صريح، نخصص عموداً بعد آخر عمود مستخدم لتمكين إدخال الامتحان وعرضه
-        if (bestMatch.examCol === -1) {
-          const maxCol = Math.max(
-            bestMatch.nameCol,
-            bestMatch.lastNameCol,
-            bestMatch.firstNameCol,
-            bestMatch.evalCol,
-            bestMatch.testCol,
-            bestMatch.remarkCol
-          );
-          bestMatch.examCol = maxCol + 1;
-          bestMatch.virtualExamCol = true;
-        } else {
-          bestMatch.virtualExamCol = false;
-        }
+      if (bestMatch && bestMatch.examCol === -1) {
+        const maxCol = Math.max(
+          bestMatch.nameCol,
+          bestMatch.lastNameCol,
+          bestMatch.firstNameCol,
+          bestMatch.evalCol,
+          bestMatch.testCol,
+          bestMatch.remarkCol
+        );
+        bestMatch.examCol = maxCol + 1;
       }
 
       return bestMatch;
@@ -464,4 +480,113 @@
       let studentIndex = 0;
       for (let r = colMap.headerRow + 1; r < sheetData.length; r++) {
         const row = sheetData[r];
-        const fullName = get
+        const fullName = getStudentFullName(row);
+        if (!fullName || /المجموع|المعدل العام|إمضاء/.test(fullName)) continue;
+
+        studentIndex++;
+        studentRowsMeta.push({ rowIndex: r, name: fullName });
+        const avg = computeRowAverage(row);
+
+        const evalVal = colMap.evalCol !== -1 ? (row[colMap.evalCol] ?? "") : "";
+        const testVal = colMap.testCol !== -1 ? (row[colMap.testCol] ?? "") : "";
+        const examVal = colMap.examCol !== -1 ? (row[colMap.examCol] ?? "") : "";
+        const remVal = colMap.remarkCol !== -1 ? (row[colMap.remarkCol] ?? "") : "";
+
+        html += `<tr>
+          <td>${studentIndex}</td>
+          <td class="name-col">${escapeHtml(fullName)}</td>
+          <td><input type="text" inputmode="decimal" class="grade-box" id="eval-${r}" value="${escapeAttr(evalVal)}" onchange="onGradeChange(${r}, 'eval', this.value)" /></td>
+          <td><input type="text" inputmode="decimal" class="grade-box" id="test-${r}" value="${escapeAttr(testVal)}" onchange="onGradeChange(${r}, 'test', this.value)" /></td>
+          <td><input type="text" inputmode="decimal" class="grade-box" id="exam-${r}" value="${escapeAttr(examVal)}" onchange="onGradeChange(${r}, 'exam', this.value)" /></td>
+          <td><span class="badge" id="avg-${r}">${avg !== null ? avg.toFixed(2) : "-"}</span></td>
+          <td><input type="text" class="remark-box" id="rem-${r}" value="${escapeAttr(remVal)}" oninput="onRemarkChange(${r}, this.value)" /></td>
+        </tr>`;
+      }
+
+      html += `</tbody></table>`;
+      tableContainer.innerHTML = html;
+    }
+
+    function getTargetColIndex(field) {
+      if (field === "eval") return colMap.evalCol;
+      if (field === "test") return colMap.testCol;
+      if (field === "exam") return colMap.examCol;
+      return -1;
+    }
+
+    function onGradeChange(rowIndex, field, rawVal) {
+      const row = sheetData[rowIndex];
+      const colIdx = getTargetColIndex(field);
+      const parsed = parseGradeNumber(rawVal);
+
+      if (colIdx !== -1) {
+        row[colIdx] = parsed !== null ? parsed : "";
+      }
+
+      const inputEl = document.getElementById(`${field}-${rowIndex}`);
+      if (inputEl && parsed !== null) {
+        inputEl.value = String(parsed).replace(".", ",");
+      }
+
+      const avg = computeRowAverage(row);
+      const avgBadge = document.getElementById(`avg-${rowIndex}`);
+      if (avgBadge) avgBadge.textContent = avg !== null ? avg.toFixed(2) : "-";
+
+      const autoRemark = generateAutoRemark(avg);
+      if (colMap.remarkCol !== -1) {
+        row[colMap.remarkCol] = autoRemark;
+      }
+      const remInput = document.getElementById(`rem-${rowIndex}`);
+      if (remInput) remInput.value = autoRemark;
+    }
+
+    function onRemarkChange(rowIndex, text) {
+      if (colMap.remarkCol !== -1) {
+        sheetData[rowIndex][colMap.remarkCol] = text;
+      }
+    }
+
+    function openOcrPanel() {
+      ocrPanel.style.display = "block";
+    }
+
+    function triggerImagePick() {
+      imageInput.value = "";
+      imageInput.click();
+    }
+
+    function closeOcrPanel() {
+      ocrPanel.style.display = "none";
+    }
+
+    async function handleImageUpload(e) {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      if (typeof Tesseract === "undefined") {
+        ocrStatus.textContent = "تعذر تحميل محرك OCR من الشبكة؛ يمكنك لصق النقاط مباشرة أو إدخالها يدوياً:";
+        return;
+      }
+
+      ocrStatus.textContent = "جاري قراءة النقاط من الصورة...";
+      try {
+        const result = await Tesseract.recognize(file, "eng");
+        const text = (result && result.data && result.data.text) ? result.data.text : "";
+        const lines = text.split(/\r?\n/);
+        const extractedGrades = [];
+
+        for (const line of lines) {
+          const matches = line.match(/\b(?:20(?:[.,]0+)?|(?:1?\d)(?:[.,]\d{1,2})?)\b/g);
+          if (matches && matches.length > 0) {
+            const candidate = matches[matches.length - 1];
+            const num = parseGradeNumber(candidate);
+            if (num !== null) {
+              extractedGrades.push(String(num).replace(".", ","));
+            }
+          }
+        }
+
+        ocrRawText.value = extractedGrades.join("\n");
+        ocrStatus.textContent = `تم استخراج ${extractedGrades.length} نقطة (عدد التلاميذ: ${studentRowsMeta.length}). راجعها ثم اضغط تطبيق:`;
+      } catch (err) {
+        ocrStatus.textContent = "تعذر تحليل الصورة تلق
